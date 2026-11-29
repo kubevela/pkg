@@ -9,3 +9,11 @@ remove: http.#Delete & {
 		request: header: Authorization: "Bearer \(parameter.token)"
 	}
 }
+
+// The call's result: the status code the service answered with.
+output: {
+	apiVersion: "v1"
+	kind:       "ConfigMap"
+	metadata: name: "\(context.name)-inventory"
+	data: status:   "\(remove.$returns.statusCode)"
+}

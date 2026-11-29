@@ -1,4 +1,4 @@
-// List the Secrets carrying a label in one namespace, to mount each into the workload.
+// List the Secrets carrying a label in one namespace, and mount each into the workload's container.
 import "vela/kube"
 
 secrets: kube.#List & {
@@ -18,8 +18,20 @@ output: {
 	apiVersion: "apps/v1"
 	kind:       "Deployment"
 	metadata: name: "web"
-	spec: template: spec: volumes: [for s in secrets.$returns.items {
-		name: s.metadata.name
-		secret: secretName: s.metadata.name
-	}]
+	spec: template: spec: {
+		// Volume names must be DNS labels, which a Secret's name needn't be, so each is numbered.
+		volumes: [for i, s in secrets.$returns.items {
+			name: "secret-\(i)"
+			secret: secretName: s.metadata.name
+		}]
+		containers: [{
+			name:  "web"
+			image: "nginx:1.27"
+			volumeMounts: [for i, s in secrets.$returns.items {
+				name:      "secret-\(i)"
+				mountPath: "/etc/secrets/\(s.metadata.name)"
+				readOnly:  true
+			}]
+		}]
+	}
 }
