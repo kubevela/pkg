@@ -37,3 +37,16 @@ check-diff: reviewable
 	git --no-pager diff
 	git diff --quiet || ($(ERR) please run 'make reviewable' to include all changes && false)
 	@$(OK) branch is clean
+# otel-eval: evaluation harness for the OpenTelemetry KEP
+# (design/vela-core/kep-opentelemetry.md in kubevela). The checks encode the
+# KEP's requirements and FAIL until the implementation satisfies them.
+# Reused from kubevela and workflow by importing hack/otel-eval and running
+# their own wrappers once the shared bootstrap is wired.
+.PHONY: otel-eval
+otel-eval:
+	go test -tags oteleval ./hack/otel-eval/ -count=1
+	hack/otel-eval/registry-check.sh
+
+.PHONY: otel-eval-baseline
+otel-eval-baseline: ## Record the pre-change benchmark baseline (10 runs).
+	go test -tags oteleval ./hack/otel-eval/ -run='^$$' -bench=BenchmarkReferenceRunDisabled -benchmem -count=10
