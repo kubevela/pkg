@@ -35,14 +35,9 @@ func (t *traceContext) resolveSpan() (stdctx.Context, bool, trace.Tracer) {
 	defer t.mu.Unlock()
 	if !t.resolved {
 		t.resolved = true
-		base := t.Context
-		if t.parent != nil {
-			pctx, off, tracer := t.parent.resolveSpan()
-			t.otelOff, t.tracer = off, tracer
-			if pctx != nil {
-				base = pctx
-			}
-		} else if t.tracer == nil {
+		// Only a root resolves lazily: Fork settles every child's span
+		// state at creation, so an unresolved context has no parent.
+		if t.tracer == nil {
 			// One provider lookup per tree, at the root. The decision is
 			// pinned for the tree's lifetime: a provider installed later
 			// applies to the next delivery attempt, never mid-tree.
@@ -51,7 +46,7 @@ func (t *traceContext) resolveSpan() (stdctx.Context, bool, trace.Tracer) {
 		// A context committed before it ever forked must not start a span
 		// retroactively (Fork after Commit is legal in this API).
 		if !t.otelOff && !t.ended {
-			t.otelCtx, t.span = startSpan(t.tracer, base, t.name, t.attemptID)
+			t.otelCtx, t.span = startSpan(t.tracer, t.Context, t.name, t.attemptID)
 			t.otelOff = t.span == nil
 		}
 	}

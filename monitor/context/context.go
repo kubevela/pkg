@@ -77,7 +77,6 @@ type traceContext struct {
 
 	tags      []interface{}
 	exporters []Exporter
-	parent    *traceContext
 
 	// OTel bridge (KEP R5): the root's span starts lazily on the first
 	// Fork — a context that never forks (an idle reconcile) emits nothing
@@ -112,7 +111,6 @@ func (t *traceContext) Fork(id string, exporters ...Exporter) Context {
 		attemptID:      t.attemptID,
 		tags:           copySlice(t.tags),
 		logLevel:       t.logLevel,
-		parent:         t,
 		beginTimestamp: time.Now(),
 		exporters:      exporters,
 	}
