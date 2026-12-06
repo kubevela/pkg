@@ -43,7 +43,7 @@ fi
 "$WEAVER" registry check -r "$REGISTRY_DIR"
 
 if [ -n "$SPANS_FILE" ]; then
-  "$WEAVER" registry live-check -r "$REGISTRY_DIR" --input-source "$SPANS_FILE" --input-format json
+  "$WEAVER" registry live-check -r "$REGISTRY_DIR" --input-source "$SPANS_FILE" --input-format text --no-stream
 else
   echo "FAIL live-check (R8): no recorded-span input provided — the golden-trace run must export spans"
   echo "     for live-check to validate; it currently exports none."

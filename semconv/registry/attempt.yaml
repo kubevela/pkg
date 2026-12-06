@@ -1,0 +1,23 @@
+groups:
+  - id: registry.kubevela.attempt
+    type: attribute_group
+    display_name: KubeVela Delivery Attempt
+    brief: >
+      Identity attributes carried on every span of a KubeVela delivery
+      attempt (kep-opentelemetry.md trace model).
+    attributes:
+      - id: kubevela.attempt.id
+        type: string
+        stability: development
+        brief: Unique identifier of one delivery attempt; rotates when a run restarts on the same revision.
+        examples: ["i-9f3ab12c"]
+      - id: kubevela.app.name
+        type: string
+        stability: development
+        brief: Name of the Application being delivered.
+        examples: ["claims"]
+      - id: kubevela.app.namespace
+        type: string
+        stability: development
+        brief: Namespace of the Application.
+        examples: ["production"]

@@ -44,8 +44,9 @@ check-diff: reviewable
 # their own wrappers once the shared bootstrap is wired.
 .PHONY: otel-eval
 otel-eval:
-	go test -tags oteleval ./hack/otel-eval/ -count=1
-	hack/otel-eval/registry-check.sh
+	mkdir -p $(CURDIR)/../.otel/logs
+	OTEL_EVAL_ATTRS_OUT=$(CURDIR)/../.otel/logs/live-attrs.txt go test -tags oteleval ./hack/otel-eval/ -count=1
+	hack/otel-eval/registry-check.sh $(CURDIR)/semconv/registry $(CURDIR)/../.otel/logs/live-attrs.txt
 
 .PHONY: otel-eval-baseline
 otel-eval-baseline: ## Record the pre-change benchmark baseline (10 runs).

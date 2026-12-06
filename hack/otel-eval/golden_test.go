@@ -1,3 +1,5 @@
+//go:build oteleval
+
 /*
 Copyright 2026 The KubeVela Authors.
 
@@ -14,14 +16,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-//go:build oteleval
-
 package oteleval
 
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel"
@@ -106,6 +108,24 @@ func TestGoldenTraceReferenceRun(t *testing.T) {
 		t.Fatalf("reference run produced %d spans, budget is %d (R14)", n, ReferenceRunMaxSpans)
 	}
 	fmt.Printf("golden trace: %d spans, names %v\n", len(spans), got)
+
+	// Export the attribute keys the run used for weaver live-check (R8).
+	if out := os.Getenv("OTEL_EVAL_ATTRS_OUT"); out != "" {
+		keys := map[string]bool{}
+		for _, s := range spans {
+			for _, a := range s.Attributes() {
+				keys[string(a.Key)] = true
+			}
+		}
+		var lines []string
+		for k := range keys {
+			lines = append(lines, k)
+		}
+		sort.Strings(lines)
+		if err := os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatalf("writing %s: %v", out, err)
+		}
+	}
 }
 
 // TestIdleProducesNoSpans is R6: creating and committing a context that

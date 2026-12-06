@@ -1,0 +1,4 @@
+file_format: definition_manifest/2.0
+name: kubevela
+description: KubeVela telemetry semantic conventions (OpenTelemetry KEP).
+schema_url: https://kubevela.io/schemas/0.1.0

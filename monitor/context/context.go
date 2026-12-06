@@ -23,8 +23,12 @@ package context
 import (
 	stdctx "context"
 	"fmt"
+	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/klog/v2"
 
 	"github.com/kubevela/pkg/util/rand"
@@ -33,6 +37,13 @@ import (
 const (
 	// spanTagID is the tag name of span ID.
 	spanTagID = "spanID"
+	// attemptIDAttr identifies one delivery attempt on every OTel span the
+	// bridge emits (kep-opentelemetry.md trace model).
+	attemptIDAttr = "kubevela.attempt.id"
+	// attrValueMaxLen caps attribute values (KEP R10).
+	attrValueMaxLen = 256
+	// tracerScope is the instrumentation scope of the bridge.
+	tracerScope = "github.com/kubevela/pkg/monitor/context"
 )
 
 // Context keep the trace info
@@ -61,31 +72,84 @@ type traceContext struct {
 	stdctx.Context
 
 	id             string
+	name           string
+	attemptID      string
 	beginTimestamp time.Time
 	logLevel       int
 
 	tags      []interface{}
 	exporters []Exporter
 	parent    *traceContext
+
+	// OTel bridge (KEP R5): the root's span starts lazily on the first
+	// Fork — a context that never forks (an idle reconcile) emits nothing
+	// (R6) — and every span ends in Commit. With no recording tracer
+	// installed, spans stay nil and the bridge adds no work beyond a no-op
+	// Start on first Fork.
+	otelOnce sync.Once
+	otelCtx  stdctx.Context
+	span     trace.Span
 }
 
 // Fork a child Context extends parent Context
 func (t *traceContext) Fork(id string, exporters ...Exporter) Context {
+	name := id
 	if id == "" {
 		id = t.id
+		name = t.name
 	} else {
 		id = t.id + "." + id
 	}
 
-	return &traceContext{
+	child := &traceContext{
 		Context:        t.Context,
 		id:             id,
+		name:           name,
+		attemptID:      t.attemptID,
 		tags:           copySlice(t.tags),
 		logLevel:       t.logLevel,
 		parent:         t,
 		beginTimestamp: time.Now(),
 		exporters:      exporters,
 	}
+	child.otelCtx, child.span = startSpan(t.ensureSpanContext(), name, t.attemptID)
+	return child
+}
+
+// ensureSpanContext lazily starts this context's own span (roots start on
+// their first Fork) and returns the context carrying it for child spans.
+func (t *traceContext) ensureSpanContext() stdctx.Context {
+	t.otelOnce.Do(func() {
+		if t.span == nil {
+			base := t.Context
+			if t.parent != nil {
+				base = t.parent.ensureSpanContext()
+			}
+			t.otelCtx, t.span = startSpan(base, t.name, t.attemptID)
+		}
+	})
+	if t.otelCtx != nil {
+		return t.otelCtx
+	}
+	return t.Context
+}
+
+// startSpan starts a bridge span; it returns (nil, nil) when no recording
+// tracer is installed so that off stays free.
+func startSpan(parent stdctx.Context, name, attemptID string) (stdctx.Context, trace.Span) {
+	ctx, span := otel.Tracer(tracerScope).Start(parent, name)
+	if !span.IsRecording() {
+		return nil, nil
+	}
+	span.SetAttributes(attribute.String(attemptIDAttr, truncate(attemptID)))
+	return ctx, span
+}
+
+func truncate(s string) string {
+	if len(s) > attrValueMaxLen {
+		return s[:attrValueMaxLen]
+	}
+	return s
 }
 
 // Commit finish the span record
@@ -98,6 +162,23 @@ func (t *traceContext) Commit(msg string) {
 	if t.logLevel == 0 {
 		klog.InfoSDepth(1, msg, t.getTagsWith("duration", duration.String())...)
 	}
+	t.endSpan()
+}
+
+// endSpan attaches the context's tags as attributes (values capped, R10)
+// and ends the bridge span, if one was started.
+func (t *traceContext) endSpan() {
+	if t.span == nil {
+		return
+	}
+	if t.span.IsRecording() {
+		for i := 0; i+1 < len(t.tags); i += 2 {
+			t.span.SetAttributes(attribute.String(
+				truncate(fmt.Sprint(t.tags[i])), truncate(fmt.Sprint(t.tags[i+1]))))
+		}
+	}
+	t.span.End()
+	t.span = nil
 }
 
 func (t *traceContext) getTagsWith(keysAndValues ...interface{}) []interface{} {
@@ -164,6 +245,8 @@ func NewTraceContext(ctx stdctx.Context, id string) Context {
 	return &traceContext{
 		Context:        ctx,
 		id:             id,
+		name:           id,
+		attemptID:      "i-" + rand.RandomString(8),
 		beginTimestamp: time.Now(),
 	}
 }
