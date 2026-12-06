@@ -11,9 +11,9 @@ groups:
       - ref: kubevela.attempt.id
         requirement_level: required
       - ref: kubevela.app.name
-        requirement_level: recommended
+        requirement_level: required
       - ref: kubevela.app.namespace
-        requirement_level: recommended
+        requirement_level: required
   - id: span.kubevela.application.parse
     type: span
     span_kind: internal
@@ -83,6 +83,10 @@ groups:
       process observes the attempt reaching a terminal state.
     attributes:
       - ref: kubevela.attempt.id
+        requirement_level: required
+      - ref: kubevela.app.name
+        requirement_level: required
+      - ref: kubevela.app.namespace
         requirement_level: required
   - id: span.kubevela.reconcile.action
     type: span
