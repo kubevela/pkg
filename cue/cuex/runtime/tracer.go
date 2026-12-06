@@ -53,14 +53,19 @@ const (
 	encodedCtx          = "Encoded-Context"
 )
 
+// tracerScope is this package's instrumentation scope; the span name stays
+// the caller's name (previously the name doubled as the scope, minting one
+// tracer per unique name).
+const tracerScope = "github.com/kubevela/pkg/cue/cuex/runtime"
+
 // StartSpan creates a new OpenTelemetry span and returns the updated context and span.
 func StartSpan(ctx context.Context, name string) (context.Context, trace.Span) {
-	newCtx, span := otel.Tracer(name).Start(ctx, name)
+	newCtx, span := otel.Tracer(tracerScope).Start(ctx, name)
 	if !span.SpanContext().IsValid() {
 		fallbackProviderOnce.Do(func() {
 			fallbackProvider = tracesdk.NewTracerProvider()
 		})
-		newCtx, span = fallbackProvider.Tracer(name).Start(ctx, name)
+		newCtx, span = fallbackProvider.Tracer(tracerScope).Start(ctx, name)
 	}
 	return newCtx, span
 }

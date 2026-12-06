@@ -1,23 +1,95 @@
 groups:
   - id: registry.kubevela.attempt
     type: attribute_group
-    display_name: KubeVela Delivery Attempt
+    display_name: KubeVela Delivery Attempt Attributes
     brief: >
-      Identity attributes carried on every span of a KubeVela delivery
-      attempt (kep-opentelemetry.md trace model).
+      Identity attributes for one KubeVela delivery attempt
+      (kep-opentelemetry.md trace model). Every span of an attempt carries
+      kubevela.attempt.id; the backend assembles the attempt timeline from
+      it.
     attributes:
       - id: kubevela.attempt.id
         type: string
         stability: development
-        brief: Unique identifier of one delivery attempt; rotates when a run restarts on the same revision.
-        examples: ["i-9f3ab12c"]
+        brief: >
+          Opaque id of one delivery attempt, generated at attempt start,
+          stored in the durable workflow context, rotated when a run
+          restarts on the same revision.
+        examples: ["i-x7k2m9qa"]
       - id: kubevela.app.name
         type: string
         stability: development
-        brief: Name of the Application being delivered.
-        examples: ["claims"]
+        brief: Name of the KubeVela Application being delivered.
+        examples: ["first-vela-app"]
       - id: kubevela.app.namespace
         type: string
         stability: development
-        brief: Namespace of the Application.
-        examples: ["production"]
+        brief: >
+          Namespace of the KubeVela Application object itself (the KEP's
+          kubevela.target.namespace is where delivered resources land).
+        examples: ["default"]
+      - id: kubevela.apprev.name
+        type: string
+        stability: development
+        brief: Name of the ApplicationRevision the attempt delivers.
+        examples: ["first-vela-app-v3"]
+      - id: kubevela.component.name
+        type: string
+        stability: development
+        brief: Name of the component a step or resource belongs to.
+        examples: ["express-server"]
+      - id: kubevela.trait.type
+        type: string
+        stability: development
+        brief: Trait type being applied.
+        examples: ["gateway"]
+      - id: kubevela.definition.name
+        type: string
+        stability: development
+        brief: Name of the X-Definition that produced the rendered output.
+        examples: ["webservice"]
+      - id: kubevela.definition.revision
+        type: string
+        stability: development
+        brief: Revision of the X-Definition in use.
+        examples: ["webservice-v2"]
+      - id: kubevela.placement.policy
+        type: string
+        stability: development
+        brief: Topology or placement policy that selected the target.
+        examples: ["topology-hangzhou"]
+      - id: kubevela.target.cluster
+        type: string
+        stability: development
+        brief: Cluster the resources are delivered to.
+        examples: ["cluster-hangzhou-1"]
+      - id: kubevela.target.namespace
+        type: string
+        stability: development
+        brief: Namespace the delivered resources land in.
+        examples: ["prod"]
+      - id: kubevela.replica.key
+        type: string
+        stability: development
+        brief: Replication key when a component is replicated per target.
+        examples: ["replica-0"]
+      - id: kubevela.step.name
+        type: string
+        stability: development
+        brief: Workflow step name from the Application or WorkflowRun spec.
+        examples: ["deploy2prod"]
+      - id: kubevela.step.type
+        type: string
+        stability: development
+        brief: Workflow step type (the step definition name).
+        examples: ["deploy"]
+      - id: kubevela.resource.kind
+        type: string
+        stability: development
+        brief: Kubernetes kind of a delivered resource.
+        examples: ["Deployment"]
+      - id: kubevela.resource.name
+        type: string
+        stability: development
+        brief: Name of a delivered resource.
+        examples: ["express-server"]

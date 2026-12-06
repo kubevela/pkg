@@ -33,6 +33,9 @@ import (
 	monitorctx "github.com/kubevela/pkg/monitor/context"
 )
 
+// registryDir is the weaver registry relative to this package.
+const registryDir = "../../semconv/registry"
+
 // driveReferenceRun walks the shape of the KEP's reference delivery attempt
 // (R14: 3 components, 10 resources) through the existing monitor/context
 // API: each Fork/Commit pair produces an ended OTel span named after its id
@@ -124,6 +127,30 @@ func TestGoldenTraceReferenceRun(t *testing.T) {
 		t.Fatalf("reference run produced %d spans, budget is %d (R14)", n, ReferenceRunMaxSpans)
 	}
 	fmt.Printf("golden trace: %d spans, names %v\n", len(spans), got)
+
+	// R8 for span names: weaver's text-input live-check validates attribute
+	// keys only, so enforce the KEP's "span names are registry entries"
+	// rule here — every emitted span name must have a span.kubevela.<name>
+	// group in the registry.
+	registryText := ""
+	entries, err := os.ReadDir(registryDir)
+	if err != nil {
+		t.Fatalf("reading registry dir %s: %v", registryDir, err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".yaml") {
+			b, err := os.ReadFile(registryDir + "/" + e.Name())
+			if err != nil {
+				t.Fatalf("reading registry file %s: %v", e.Name(), err)
+			}
+			registryText += string(b)
+		}
+	}
+	for name := range got {
+		if !strings.Contains(registryText, "span.kubevela."+name) {
+			t.Fatalf("span name %q is emitted but not registered (R8): no span.kubevela.%s group in %s", name, name, registryDir)
+		}
+	}
 
 	// Export the attribute keys the run used for weaver live-check (R8).
 	if out := os.Getenv("OTEL_EVAL_ATTRS_OUT"); out != "" {

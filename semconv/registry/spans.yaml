@@ -1,0 +1,96 @@
+groups:
+  - id: span.kubevela.delivery.attempt
+    type: span
+    span_kind: internal
+    stability: development
+    brief: >
+      Root span of the attempt's active reconcile pass. It never outlives
+      one reconcile; the cross-reconcile attempt timeline is assembled from
+      kubevela.attempt.id, not from a long-lived root.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+      - ref: kubevela.app.name
+        requirement_level: recommended
+      - ref: kubevela.app.namespace
+        requirement_level: recommended
+  - id: span.kubevela.application.parse
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Attempt stage - parsing the Application into an appfile.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+  - id: span.kubevela.policy.render
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Attempt stage - transforming and rendering policies.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+      - ref: kubevela.placement.policy
+        requirement_level: recommended
+  - id: span.kubevela.workflow.execution
+    type: span
+    span_kind: internal
+    stability: development
+    brief: One workflow execution, embedded or standalone, with its own outcome.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+  - id: span.kubevela.workflow.step
+    type: span
+    span_kind: internal
+    stability: development
+    brief: One workflow step execution.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+      - ref: kubevela.step.name
+        requirement_level: recommended
+      - ref: kubevela.step.type
+        requirement_level: recommended
+      - ref: kubevela.component.name
+        requirement_level: recommended
+      - ref: kubevela.target.cluster
+        requirement_level: recommended
+      - ref: kubevela.target.namespace
+        requirement_level: recommended
+      - ref: kubevela.replica.key
+        requirement_level: opt_in
+  - id: span.kubevela.resource.apply
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Action span - applying one delivered resource.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+      - ref: kubevela.resource.kind
+        requirement_level: recommended
+      - ref: kubevela.resource.name
+        requirement_level: recommended
+      - ref: k8s.namespace.name
+        requirement_level: recommended
+  - id: span.kubevela.delivery.summary
+    type: span
+    span_kind: internal
+    stability: development
+    brief: >
+      Terminal outcome span, emitted from lifecycle state by whichever
+      process observes the attempt reaching a terminal state.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
+  - id: span.kubevela.reconcile.action
+    type: span
+    span_kind: internal
+    stability: development
+    brief: >
+      Later reconcile that acts (corrective apply, deletion); span-links to
+      the attempt. Reserved by the KEP, not emitted yet.
+    attributes:
+      - ref: kubevela.attempt.id
+        requirement_level: required
