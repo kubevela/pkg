@@ -200,9 +200,10 @@ func (t *traceContext) endSpan() {
 }
 
 func (t *traceContext) getTagsWith(keysAndValues ...interface{}) []interface{} {
-	tags := t.tags
-	tags = append(tags, keysAndValues...)
-	return append(tags, spanTagID, t.id)
+	out := make([]interface{}, 0, len(t.tags)+len(keysAndValues)+2)
+	out = append(out, t.tags...)
+	out = append(out, keysAndValues...)
+	return append(out, spanTagID, t.id)
 }
 
 // Info logs a non-error message with the given key/value pairs as context.
