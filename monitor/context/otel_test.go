@@ -23,30 +23,53 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	ginkgo "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-// bridgeRecorder runs f with a recording tracer wired into a fresh context
-// tree (bypassing the global provider, so tests stay order-independent)
-// and returns the recorder.
-func bridgeRecorder(t *testing.T, f func(root Context)) *tracetest.SpanRecorder {
-	t.Helper()
-	recorder := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	t.Cleanup(func() { _ = tp.Shutdown(stdctx.Background()) })
-	root := NewTraceContext(stdctx.Background(), "root").(*traceContext)
-	root.tracer = tp.Tracer(tracerScope)
-	f(root)
-	return recorder
+func TestOtelBridge(t *testing.T) {
+	RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Fork/Commit OpenTelemetry Bridge Suite")
 }
 
-// TestConcurrentForkAndCommit is the regression test for the data race
-// between a context's first Fork resolving its span and a concurrent
-// Commit ending it (caught by phase-6 review; fails under -race on the
-// unsynchronized bridge).
-func TestConcurrentForkAndCommit(t *testing.T) {
-	recorder := bridgeRecorder(t, func(root Context) {
+// bridgeTree wires a recording tracer into a fresh context tree, bypassing
+// the global provider so specs stay order-independent, and returns the root
+// together with the recorder. A non-empty attemptID exercises the durable
+// attempt-id injection API (KEP R4).
+func bridgeTree(attemptID string) (Context, *tracetest.SpanRecorder) {
+	ginkgo.GinkgoHelper()
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ginkgo.DeferCleanup(func() {
+		Expect(tp.Shutdown(stdctx.Background())).To(Succeed())
+	})
+	var root Context
+	if attemptID == "" {
+		root = NewTraceContext(stdctx.Background(), "root")
+	} else {
+		root = NewTraceContextWithAttempt(stdctx.Background(), "root", attemptID)
+	}
+	root.(*traceContext).tracer = tp.Tracer(tracerScope)
+	return root, recorder
+}
+
+// attributesOf flattens a recorded span's attributes for matcher use.
+func attributesOf(s sdktrace.ReadOnlySpan) map[string]string {
+	attrs := map[string]string{}
+	for _, kv := range s.Attributes() {
+		attrs[string(kv.Key)] = kv.Value.AsString()
+	}
+	return attrs
+}
+
+var _ = ginkgo.Describe("Fork/Commit OpenTelemetry bridge", func() {
+	ginkgo.It("stays consistent under concurrent Fork and Commit", func() {
+		// Regression for the data race between a context's first Fork
+		// resolving its span and a concurrent Commit ending it (fails
+		// under -race on the unsynchronized bridge).
+		root, recorder := bridgeTree("")
 		var wg sync.WaitGroup
 		for i := 0; i < 8; i++ {
 			wg.Add(1)
@@ -61,86 +84,78 @@ func TestConcurrentForkAndCommit(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-	})
-	for _, s := range recorder.Started() {
-		if !s.SpanContext().IsValid() {
-			t.Fatalf("invalid span recorded")
+		for _, s := range recorder.Started() {
+			Expect(s.SpanContext().IsValid()).To(BeTrue(),
+				"span %q was recorded with an invalid context", s.Name())
 		}
-	}
-}
+	})
 
-// TestForkAfterCommitDoesNotRestartSpan: committing a context and then
-// forking from it must not start a second span with the same name (the
-// old lazy path leaked one), and every started span must end.
-func TestForkAfterCommitDoesNotRestartSpan(t *testing.T) {
-	recorder := bridgeRecorder(t, func(root Context) {
+	ginkgo.It("does not restart a committed span on a later Fork, and ends every span", func() {
+		root, recorder := bridgeTree("")
 		child := root.Fork("child")
 		child.Commit("first")
 		grandchild := child.Fork("grandchild")
 		grandchild.Commit("after parent commit")
 		root.Commit("root")
-	})
-	started, ended := recorder.Started(), recorder.Ended()
-	if len(started) != len(ended) {
-		t.Fatalf("span leak: %d started, %d ended", len(started), len(ended))
-	}
-	names := map[string]int{}
-	for _, s := range started {
-		names[s.Name()]++
-	}
-	if names["child"] != 1 {
-		t.Fatalf("committed span restarted: child started %d times (names: %v)", names["child"], names)
-	}
-}
 
-// TestCommitTwiceEndsOnce: a double Commit must not double-End the span.
-func TestCommitTwiceEndsOnce(t *testing.T) {
-	recorder := bridgeRecorder(t, func(root Context) {
+		started, ended := recorder.Started(), recorder.Ended()
+		Expect(ended).To(HaveLen(len(started)), "every started span must end")
+		names := map[string]int{}
+		for _, s := range started {
+			names[s.Name()]++
+		}
+		Expect(names).To(HaveKeyWithValue("child", 1),
+			"a committed span must not be restarted by a later Fork")
+	})
+
+	ginkgo.It("ends a span exactly once when Commit is called twice", func() {
+		root, recorder := bridgeTree("")
 		child := root.Fork("child")
 		child.Commit("once")
 		child.Commit("twice")
 		root.Commit("root")
+		Expect(recorder.Ended()).To(HaveLen(2)) // child and root, once each
 	})
-	if n := len(recorder.Ended()); n != 2 {
-		t.Fatalf("expected 2 ended spans (child, root), got %d", n)
-	}
-}
 
-// TestTruncateKeepsValidUTF8: the 256-byte cap must never split a rune
-// (OTLP requires valid UTF-8 strings).
-func TestTruncateKeepsValidUTF8(t *testing.T) {
-	s := strings.Repeat("界", 100) // 300 bytes of 3-byte runes
-	got := truncate(s)
-	if len(got) > attrValueMaxLen {
-		t.Fatalf("not truncated: %d bytes", len(got))
-	}
-	if !utf8.ValidString(got) {
-		t.Fatalf("truncation produced invalid UTF-8")
-	}
-	if len(got) != 255 { // 85 whole runes; byte 256 would split the 86th
-		t.Fatalf("expected 255 bytes after rune-safe cut, got %d", len(got))
-	}
-}
+	ginkgo.It("lands a caller-provided attempt id on every span", func() {
+		root, recorder := bridgeTree("i-durable1")
+		root.Fork("step").Commit("done")
+		root.Commit("root")
+		spans := recorder.Ended()
+		Expect(spans).NotTo(BeEmpty())
+		for _, s := range spans {
+			Expect(attributesOf(s)).To(HaveKeyWithValue(attemptIDAttr, "i-durable1"),
+				"span %q is missing the injected attempt id", s.Name())
+		}
+	})
 
-// TestAttemptIDInjection: a caller-provided attempt id (KEP R4) must land
-// on every span.
-func TestAttemptIDInjection(t *testing.T) {
-	recorder := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	t.Cleanup(func() { _ = tp.Shutdown(stdctx.Background()) })
-	root := NewTraceContextWithAttempt(stdctx.Background(), "root", "i-durable1").(*traceContext)
-	root.tracer = tp.Tracer(tracerScope)
-	root.Fork("step").Commit("done")
-	root.Commit("root")
-	for _, s := range recorder.Ended() {
-		found := false
-		for _, kv := range s.Attributes() {
-			if string(kv.Key) == attemptIDAttr && kv.Value.AsString() == "i-durable1" {
-				found = true
+	ginkgo.It("exports tags added before Commit as attributes with capped values", func() {
+		root, recorder := bridgeTree("")
+		child := root.Fork("child")
+		child.AddTag("step_name", "deploy", "oversized", strings.Repeat("x", 300))
+		child.Commit("done")
+		root.Commit("root")
+
+		var attrs map[string]string
+		for _, s := range recorder.Ended() {
+			if s.Name() == "child" {
+				attrs = attributesOf(s)
 			}
 		}
-		if !found {
-			t.Fatalf("span %q missing injected attempt id", s.Name())
-		}
-	}
-}
+		Expect(attrs).To(HaveKeyWithValue("step_name", "deploy"))
+		Expect(attrs["oversized"]).To(HaveLen(attrValueMaxLen),
+			"tag values must be capped at the attribute limit (R10)")
+	})
+
+	ginkgo.Describe("truncate", func() {
+		ginkgo.It("caps values without ever splitting a rune", func() {
+			s := strings.Repeat("界", 100) // 300 bytes of 3-byte runes
+			got := truncate(s)
+			Expect(len(got)).To(BeNumerically("<=", attrValueMaxLen))
+			Expect(utf8.ValidString(got)).To(BeTrue(),
+				"truncation must keep valid UTF-8 (OTLP rejects invalid strings)")
+			// 85 whole runes are 255 bytes; byte 256 would split the 86th.
+			Expect(got).To(HaveLen(255))
+		})
+	})
+})
