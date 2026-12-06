@@ -6,7 +6,8 @@
 #   1. `weaver registry check`      — static validation of pkg/semconv/registry
 #   2. `weaver registry live-check` — validates recorded telemetry (file input)
 # Downloads a pinned, checksum-verified Weaver into OTEL_TOOLS_DIR (outside
-# the repo, per the program rules). Fails today: the registry does not exist.
+# the repo, per the program rules). Known gap (R8, phase-6 review): only
+# attribute KEYS are live-checked; span names are not registry entries yet.
 set -euo pipefail
 
 WEAVER_VERSION="v0.29.0"

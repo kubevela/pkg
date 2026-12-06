@@ -34,19 +34,25 @@ import (
 )
 
 // driveReferenceRun walks the shape of the KEP's reference delivery attempt
-// through the existing monitor/context API. Once the bridge (KEP R5) is
-// implemented, each Fork/Commit pair below must produce an ended OTel span
-// named after its id and carrying the attempt id attribute.
-func driveReferenceRun(ctx context.Context) {
+// (R14: 3 components, 10 resources) through the existing monitor/context
+// API: each Fork/Commit pair produces an ended OTel span named after its id
+// and carrying the attempt id attribute. extraResources appends further
+// resource.apply spans to the last component for the R14 linear-growth
+// check.
+func driveReferenceRun(ctx context.Context) { driveReferenceRunExtra(ctx, 0) }
+
+func driveReferenceRunExtra(ctx context.Context, extraResources int) {
 	attempt := monitorctx.NewTraceContext(ctx, "delivery.attempt")
 	for _, stage := range []string{"application.parse", "policy.render"} {
 		s := attempt.Fork(stage)
 		s.Commit("ok")
 	}
 	exec := attempt.Fork("workflow.execution")
-	for i := 0; i < 2; i++ {
+	perStep := []int{4, 3, 3} // 3 components, 10 resources (KEP R14)
+	perStep[len(perStep)-1] += extraResources
+	for _, resources := range perStep {
 		step := exec.Fork("workflow.step")
-		for j := 0; j < 5; j++ {
+		for j := 0; j < resources; j++ {
 			apply := step.Fork("resource.apply")
 			apply.Commit("applied")
 		}
@@ -85,8 +91,18 @@ func TestGoldenTraceReferenceRun(t *testing.T) {
 	sort.Strings(missing)
 	if len(missing) > 0 {
 		t.Fatalf("golden trace (R5): monitor/context produced %d OTel span(s); required span names missing: %v\n"+
-			"the Fork/Commit bridge is not implemented — Fork must start a span named after its id when a recording tracer is installed, and Commit must end it",
+			"the Fork/Commit bridge regressed — Fork must start a span named after its id when a recording tracer is installed, and Commit must end it",
 			len(spans), missing)
+	}
+
+	// R14 linear growth: one extra resource may add at most
+	// MaxSpansPerExtraResource spans to the run.
+	recorder2 := tracetest.NewSpanRecorder()
+	tp2 := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder2))
+	otel.SetTracerProvider(tp2)
+	driveReferenceRunExtra(context.Background(), 1)
+	if grown := len(recorder2.Ended()) - len(spans); grown > MaxSpansPerExtraResource {
+		t.Fatalf("one extra resource added %d spans, budget is %d per resource (R14)", grown, MaxSpansPerExtraResource)
 	}
 
 	for _, s := range spans {
@@ -129,11 +145,9 @@ func TestGoldenTraceReferenceRun(t *testing.T) {
 }
 
 // TestIdleProducesNoSpans is R6: creating and committing a context that
-// represents a no-change reconcile must emit zero spans. Until span
-// creation is gated on the executor advancing state, the contract here is
-// that a bare context commit stays silent; the check guards the gating once
-// the bridge exists (today it passes vacuously only if the golden test
-// fails for zero spans overall, so it asserts the inverse pairing).
+// represents a no-change reconcile must emit zero spans. The bridge makes
+// this structural: the root's span starts lazily on its first Fork, so a
+// context that never forks constructs nothing.
 func TestIdleProducesNoSpans(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))

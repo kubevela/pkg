@@ -86,23 +86,38 @@ func TestOverheadBudget(t *testing.T) {
 	const loops = 2_000_000 // ~ms-scale base work per iteration
 
 	disabled := testing.Benchmark(work(loops))
-
-	recorder := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(tp)
-	enabled := testing.Benchmark(work(loops))
-	otel.SetTracerProvider(prev)
-
 	d := float64(disabled.NsPerOp())
-	e := float64(enabled.NsPerOp())
-	if d <= 0 || disabled.N == 0 || enabled.N == 0 {
-		t.Fatalf("overhead (R13): benchmark produced no measurements (disabled %v, enabled %v)", disabled, enabled)
+	if d <= 0 || disabled.N == 0 {
+		t.Fatalf("overhead (R13): disabled benchmark produced no measurements (%v)", disabled)
 	}
-	pct := (e - d) / d * 100
-	t.Logf("overhead (R13): disabled %.0f ns/op, enabled %.0f ns/op (ratio 1.0) → %+.2f%% (budget ≤ %.0f%%)",
-		d, e, pct, OverheadMaxPercentFull)
-	if pct > OverheadMaxPercentFull {
-		t.Fatalf("overhead (R13): %.2f%% exceeds the full-sampling budget of %.0f%%", pct, OverheadMaxPercentFull)
+
+	// Both R13 legs (KEP: ≤ 2% at sampling ratio 0.1, ≤ 5% at ratio 1.0).
+	for _, leg := range []struct {
+		name    string
+		ratio   float64
+		sampler sdktrace.Sampler
+		budget  float64
+	}{
+		{"default", 0.1, sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0.1)), OverheadMaxPercentDefault},
+		{"full", 1.0, sdktrace.AlwaysSample(), OverheadMaxPercentFull},
+	} {
+		recorder := tracetest.NewSpanRecorder()
+		tp := sdktrace.NewTracerProvider(
+			sdktrace.WithSpanProcessor(recorder), sdktrace.WithSampler(leg.sampler))
+		prev := otel.GetTracerProvider()
+		otel.SetTracerProvider(tp)
+		enabled := testing.Benchmark(work(loops))
+		otel.SetTracerProvider(prev)
+
+		e := float64(enabled.NsPerOp())
+		if enabled.N == 0 {
+			t.Fatalf("overhead (R13): %s-sampling benchmark produced no measurements", leg.name)
+		}
+		pct := (e - d) / d * 100
+		t.Logf("overhead (R13): disabled %.0f ns/op, enabled %.0f ns/op (ratio %.1f) → %+.2f%% (budget ≤ %.0f%%)",
+			d, e, leg.ratio, pct, leg.budget)
+		if pct > leg.budget {
+			t.Fatalf("overhead (R13): %.2f%% exceeds the ratio-%.1f budget of %.0f%%", pct, leg.ratio, leg.budget)
+		}
 	}
 }

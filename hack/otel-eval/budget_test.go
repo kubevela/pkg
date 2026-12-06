@@ -32,9 +32,8 @@ import (
 
 // TestCostBudgetReferenceRun is the cost check (R14): the reference run's
 // spans are exported over OTLP/HTTP to a byte-counting sink; the run must
-// produce the required span set within the span and byte budgets. Today it
-// fails because no spans are produced at all (the required set is empty),
-// which is reported as a budget-contract failure rather than a pass.
+// produce the required span set within the span and byte budgets. An empty
+// span set is reported as a budget-contract failure rather than a pass.
 func TestCostBudgetReferenceRun(t *testing.T) {
 	var bytes atomic.Int64
 	var requests atomic.Int64

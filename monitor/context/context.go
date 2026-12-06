@@ -26,8 +26,6 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"k8s.io/klog/v2"
 
@@ -83,10 +81,14 @@ type traceContext struct {
 
 	// OTel bridge (KEP R5): the root's span starts lazily on the first
 	// Fork — a context that never forks (an idle reconcile) emits nothing
-	// (R6) — and every span ends in Commit. With no recording tracer
-	// installed, spans stay nil and the bridge adds no work beyond a no-op
-	// Start on first Fork.
-	otelOnce sync.Once
+	// (R6) — and every span ends in Commit. With no real tracer provider
+	// installed, spans stay nil and the bridge adds no work beyond one
+	// no-op Start at the root. mu guards all five fields below: Fork and
+	// Commit may run concurrently on the same context (the workflow
+	// executor forks steps from a shared parent in goroutines).
+	mu       sync.Mutex
+	resolved bool
+	ended    bool
 	otelCtx  stdctx.Context
 	span     trace.Span
 	otelOff  bool
@@ -114,60 +116,23 @@ func (t *traceContext) Fork(id string, exporters ...Exporter) Context {
 		beginTimestamp: time.Now(),
 		exporters:      exporters,
 	}
-	pctx := t.ensureSpanContext()
-	if t.otelOff {
-		// The tree decided "off" at its root (no recording tracer): skip
+	pctx, off, tracer := t.resolveSpan()
+	// The child's span state is settled here, under its creator: its own
+	// resolveSpan is then a no-op, so a later Fork can never restart it.
+	child.resolved = true
+	if off {
+		// The tree decided "off" at its root (no real provider): skip
 		// even the no-op span start so that off adds no per-Fork work.
 		child.otelOff = true
 	} else {
-		child.tracer = t.tracer
-		child.otelCtx, child.span = startSpan(t.tracer, pctx, name, t.attemptID)
+		if pctx == nil {
+			pctx = t.Context
+		}
+		child.tracer = tracer
+		child.otelCtx, child.span = startSpan(tracer, pctx, name, t.attemptID)
+		child.otelOff = child.span == nil
 	}
 	return child
-}
-
-// ensureSpanContext lazily starts this context's own span (roots start on
-// their first Fork) and returns the context carrying it for child spans.
-func (t *traceContext) ensureSpanContext() stdctx.Context {
-	t.otelOnce.Do(func() {
-		if t.span == nil {
-			base := t.Context
-			if t.parent != nil {
-				base = t.parent.ensureSpanContext()
-				t.otelOff = t.parent.otelOff
-			}
-			if !t.otelOff {
-				if t.tracer == nil {
-					// One provider lookup per tree, at the root.
-					t.tracer = otel.Tracer(tracerScope)
-				}
-				t.otelCtx, t.span = startSpan(t.tracer, base, t.name, t.attemptID)
-				t.otelOff = t.span == nil
-			}
-		}
-	})
-	if t.otelCtx != nil {
-		return t.otelCtx
-	}
-	return t.Context
-}
-
-// startSpan starts a bridge span; it returns (nil, nil) when no recording
-// tracer is installed so that off stays free.
-func startSpan(tracer trace.Tracer, parent stdctx.Context, name, attemptID string) (stdctx.Context, trace.Span) {
-	ctx, span := tracer.Start(parent, name)
-	if !span.IsRecording() {
-		return nil, nil
-	}
-	span.SetAttributes(attribute.String(attemptIDAttr, truncate(attemptID)))
-	return ctx, span
-}
-
-func truncate(s string) string {
-	if len(s) > attrValueMaxLen {
-		return s[:attrValueMaxLen]
-	}
-	return s
 }
 
 // Commit finish the span record
@@ -181,22 +146,6 @@ func (t *traceContext) Commit(msg string) {
 		klog.InfoSDepth(1, msg, t.getTagsWith("duration", duration.String())...)
 	}
 	t.endSpan()
-}
-
-// endSpan attaches the context's tags as attributes (values capped, R10)
-// and ends the bridge span, if one was started.
-func (t *traceContext) endSpan() {
-	if t.span == nil {
-		return
-	}
-	if t.span.IsRecording() {
-		for i := 0; i+1 < len(t.tags); i += 2 {
-			t.span.SetAttributes(attribute.String(
-				truncate(fmt.Sprint(t.tags[i])), truncate(fmt.Sprint(t.tags[i+1]))))
-		}
-	}
-	t.span.End()
-	t.span = nil
 }
 
 func (t *traceContext) getTagsWith(keysAndValues ...interface{}) []interface{} {
@@ -258,14 +207,25 @@ func (t *traceContext) AddTag(keysAndValues ...interface{}) Context {
 
 // NewTraceContext new a TraceContext
 func NewTraceContext(ctx stdctx.Context, id string) Context {
+	return NewTraceContextWithAttempt(ctx, id, "")
+}
+
+// NewTraceContextWithAttempt is NewTraceContext with a caller-provided
+// delivery-attempt id (KEP R4: the id is stored durably in the workflow
+// context and must survive controller restarts, so the owner of that
+// storage injects it here). An empty attemptID generates a fresh one.
+func NewTraceContextWithAttempt(ctx stdctx.Context, id, attemptID string) Context {
 	if id == "" {
 		id = "i-" + rand.RandomString(8)
+	}
+	if attemptID == "" {
+		attemptID = "i-" + rand.RandomString(8)
 	}
 	return &traceContext{
 		Context:        ctx,
 		id:             id,
 		name:           id,
-		attemptID:      "i-" + rand.RandomString(8),
+		attemptID:      attemptID,
 		beginTimestamp: time.Now(),
 	}
 }

@@ -23,13 +23,19 @@ import (
 var newBaggageMember = baggage.NewMember // function injection for tests
 var newBaggage = baggage.New             // function injection for tests
 
-// defaultProviderOnce lazily installs a bare TracerProvider the first time
-// a span is actually started without one, preserving this library's
-// standalone behavior (valid span ids without explicit setup) while keeping
-// package import free of side effects: merely importing this package
-// constructs nothing (KEP R1/R7; the previous init() installed a provider
+// fallbackProvider is lazily constructed the first time a span is actually
+// started with no global provider configured, preserving this library's
+// standalone behavior (valid span ids without explicit setup). It is
+// deliberately package-local: installing it globally would make every
+// otel.GetTracerProvider consumer in the process — notably the
+// monitor/context bridge — start recording real spans in deployments where
+// telemetry is off (KEP R1: off constructs nothing). Importing this package
+// constructs nothing either (the previous init() installed a provider
 // eagerly and detected existing ones with a fragile Tracer comparison).
-var defaultProviderOnce sync.Once
+var (
+	fallbackProviderOnce sync.Once
+	fallbackProvider     trace.TracerProvider
+)
 
 type ctxKey string
 
@@ -51,10 +57,10 @@ const (
 func StartSpan(ctx context.Context, name string) (context.Context, trace.Span) {
 	newCtx, span := otel.Tracer(name).Start(ctx, name)
 	if !span.SpanContext().IsValid() {
-		defaultProviderOnce.Do(func() {
-			otel.SetTracerProvider(tracesdk.NewTracerProvider())
+		fallbackProviderOnce.Do(func() {
+			fallbackProvider = tracesdk.NewTracerProvider()
 		})
-		newCtx, span = otel.Tracer(name).Start(ctx, name)
+		newCtx, span = fallbackProvider.Tracer(name).Start(ctx, name)
 	}
 	return newCtx, span
 }

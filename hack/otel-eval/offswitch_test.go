@@ -26,27 +26,46 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	// Importing the cuex runtime is the point of this test: its package
-	// init() must not install a real TracerProvider (KEP R1/R7 — the
-	// provider becomes lazy; off means nothing constructed).
-	_ "github.com/kubevela/pkg/cue/cuex/runtime"
+	// Importing the cuex runtime is part of this test: importing it must
+	// not install a real TracerProvider (KEP R1/R7 — the provider is lazy
+	// and package-local; off means nothing constructed).
+	cuexruntime "github.com/kubevela/pkg/cue/cuex/runtime"
 )
 
 // TestOffSwitchNothingConstructed is the off-switch check (R1, R2):
 // with OTEL_CONFIG_FILE unset, no imported package may have installed a
-// working TracerProvider, and no telemetry goroutines may exist. Today
-// pkg/cue/cuex/runtime's init() installs an SDK provider, so this fails.
+// working global TracerProvider, and cuex's own lazy fallback provider
+// must stay package-local — StartSpan returning valid span ids for its
+// callers must not switch the monitor/context bridge on process-wide
+// (phase-6 review finding, previously reproduced).
 func TestOffSwitchNothingConstructed(t *testing.T) {
 	if v, ok := os.LookupEnv("OTEL_CONFIG_FILE"); ok {
 		t.Fatalf("precondition: OTEL_CONFIG_FILE must be unset in the harness environment, found %q", v)
 	}
 
-	_, span := otel.GetTracerProvider().Tracer("otel-eval-probe").Start(context.Background(), "probe")
-	defer span.End()
-	if span.SpanContext().IsValid() {
-		t.Fatalf("off switch (R1): a real TracerProvider is installed with OTEL_CONFIG_FILE unset — "+
-			"a probe span got valid trace/span ids (trace %s). pkg/cue/cuex/runtime's init() installs an SDK provider; "+
-			"it must become lazy so that off constructs nothing", span.SpanContext().TraceID())
+	// Probed in TestMain before any test could install a provider, so the
+	// result cannot depend on test order.
+	if offProbeSpanValid {
+		t.Fatalf("off switch (R1): a real global TracerProvider was installed at process start " +
+			"with OTEL_CONFIG_FILE unset — a probe span got valid trace/span ids before any test ran")
+	}
+
+	// Delta check: other tests may have pinned a provider into the global
+	// delegator by now, so assert only what THIS call changes — cuex's
+	// lazy fallback must keep its own spans valid without making the
+	// global provider (which the bridge consults) start recording.
+	_, before := otel.GetTracerProvider().Tracer("otel-eval-probe").Start(context.Background(), "probe-before")
+	before.End()
+	_, cuexSpan := cuexruntime.StartSpan(context.Background(), "off-switch-cuex-probe")
+	cuexSpan.End()
+	if !cuexSpan.SpanContext().IsValid() {
+		t.Fatalf("cuex StartSpan no longer yields valid span ids standalone (its lazy fallback broke)")
+	}
+	_, after := otel.GetTracerProvider().Tracer("otel-eval-probe").Start(context.Background(), "probe-after")
+	after.End()
+	if !before.SpanContext().IsValid() && after.SpanContext().IsValid() {
+		t.Fatalf("off switch (R1): calling cuex StartSpan installed a recording GLOBAL provider — " +
+			"every Fork in the process would now record spans with telemetry off")
 	}
 
 	// Goroutine budget: nothing telemetry-related may run. The number here
