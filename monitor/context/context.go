@@ -89,6 +89,8 @@ type traceContext struct {
 	otelOnce sync.Once
 	otelCtx  stdctx.Context
 	span     trace.Span
+	otelOff  bool
+	tracer   trace.Tracer
 }
 
 // Fork a child Context extends parent Context
@@ -112,7 +114,15 @@ func (t *traceContext) Fork(id string, exporters ...Exporter) Context {
 		beginTimestamp: time.Now(),
 		exporters:      exporters,
 	}
-	child.otelCtx, child.span = startSpan(t.ensureSpanContext(), name, t.attemptID)
+	pctx := t.ensureSpanContext()
+	if t.otelOff {
+		// The tree decided "off" at its root (no recording tracer): skip
+		// even the no-op span start so that off adds no per-Fork work.
+		child.otelOff = true
+	} else {
+		child.tracer = t.tracer
+		child.otelCtx, child.span = startSpan(t.tracer, pctx, name, t.attemptID)
+	}
 	return child
 }
 
@@ -124,8 +134,16 @@ func (t *traceContext) ensureSpanContext() stdctx.Context {
 			base := t.Context
 			if t.parent != nil {
 				base = t.parent.ensureSpanContext()
+				t.otelOff = t.parent.otelOff
 			}
-			t.otelCtx, t.span = startSpan(base, t.name, t.attemptID)
+			if !t.otelOff {
+				if t.tracer == nil {
+					// One provider lookup per tree, at the root.
+					t.tracer = otel.Tracer(tracerScope)
+				}
+				t.otelCtx, t.span = startSpan(t.tracer, base, t.name, t.attemptID)
+				t.otelOff = t.span == nil
+			}
 		}
 	})
 	if t.otelCtx != nil {
@@ -136,8 +154,8 @@ func (t *traceContext) ensureSpanContext() stdctx.Context {
 
 // startSpan starts a bridge span; it returns (nil, nil) when no recording
 // tracer is installed so that off stays free.
-func startSpan(parent stdctx.Context, name, attemptID string) (stdctx.Context, trace.Span) {
-	ctx, span := otel.Tracer(tracerScope).Start(parent, name)
+func startSpan(tracer trace.Tracer, parent stdctx.Context, name, attemptID string) (stdctx.Context, trace.Span) {
+	ctx, span := tracer.Start(parent, name)
 	if !span.IsRecording() {
 		return nil, nil
 	}
