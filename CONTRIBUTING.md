@@ -8,16 +8,17 @@ for everything else.
 
 ## Code of Conduct
 
-Please read [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) before taking part.
+By participating, you agree to uphold the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ## Finding something to work on
 
 Pick up a [good first issue](https://github.com/kubevela/pkg/labels/good%20first%20issue)
 or a [help wanted](https://github.com/kubevela/pkg/labels/help%20wanted) issue, or
 [open a new issue](https://github.com/kubevela/pkg/issues/new) if none exists.
-Before starting work, comment on the issue and ask a maintainer to assign it
-to you. [Issues before pull requests](https://github.com/kubevela/community/blob/main/GOVERNANCE.md#issues-before-pull-requests)
-explains why and lists the exemptions.
+A pull request needs an issue assigned to you first, or it may be closed.
+Comment on the issue to ask for it before you start.
+[Issues before pull requests](https://github.com/kubevela/community/blob/main/GOVERNANCE.md#issues-before-pull-requests)
+lists the exemptions.
 
 ## Quick start
 
@@ -32,7 +33,7 @@ make check-diff  # fails if generated code is out of date (CI runs this)
 ## Pull request titles and commit messages
 
 Use `<Type>[optional scope]: <subject>`, with the type capitalized, for example
-`Fix: handle a missing kubeconfig` or `Feat(cli): add a --dry-run flag`. The
+`Fix: handle an empty input` or `Docs(readme): fix the install example`. The
 accepted types are listed in [Commit message format](https://kubevela.io/docs/contributor/code-contribute#commit-message-format).
 
 ## Sign your commits (DCO)
