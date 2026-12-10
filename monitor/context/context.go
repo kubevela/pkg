@@ -23,8 +23,10 @@ package context
 import (
 	stdctx "context"
 	"fmt"
+	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/klog/v2"
 
 	"github.com/kubevela/pkg/util/rand"
@@ -33,6 +35,13 @@ import (
 const (
 	// spanTagID is the tag name of span ID.
 	spanTagID = "spanID"
+	// attemptIDAttr identifies one delivery attempt on every OTel span the
+	// bridge emits (kep-opentelemetry.md trace model).
+	attemptIDAttr = "kubevela.attempt.id"
+	// attrValueMaxLen caps attribute values (KEP R10).
+	attrValueMaxLen = 256
+	// tracerScope is the instrumentation scope of the bridge.
+	tracerScope = "github.com/kubevela/pkg/monitor/context"
 )
 
 // Context keep the trace info
@@ -61,31 +70,67 @@ type traceContext struct {
 	stdctx.Context
 
 	id             string
+	name           string
+	attemptID      string
 	beginTimestamp time.Time
 	logLevel       int
 
 	tags      []interface{}
 	exporters []Exporter
-	parent    *traceContext
+
+	// OTel bridge (KEP R5): the root's span starts lazily on the first
+	// Fork — a context that never forks (an idle reconcile) emits nothing
+	// (R6) — and every span ends in Commit. With no real tracer provider
+	// installed, spans stay nil and the bridge adds no work beyond one
+	// no-op Start at the root. mu guards all five fields below: Fork and
+	// Commit may run concurrently on the same context (the workflow
+	// executor forks steps from a shared parent in goroutines).
+	mu       sync.Mutex
+	resolved bool
+	ended    bool
+	otelCtx  stdctx.Context
+	span     trace.Span
+	otelOff  bool
+	tracer   trace.Tracer
 }
 
 // Fork a child Context extends parent Context
 func (t *traceContext) Fork(id string, exporters ...Exporter) Context {
+	name := id
 	if id == "" {
 		id = t.id
+		name = t.name
 	} else {
 		id = t.id + "." + id
 	}
 
-	return &traceContext{
+	child := &traceContext{
 		Context:        t.Context,
 		id:             id,
+		name:           name,
+		attemptID:      t.attemptID,
 		tags:           copySlice(t.tags),
 		logLevel:       t.logLevel,
-		parent:         t,
 		beginTimestamp: time.Now(),
 		exporters:      exporters,
 	}
+	pctx, off, tracer := t.resolveSpan()
+	// The child's span state is settled here, under its creator: its own
+	// resolveSpan is then a no-op, so a later Fork can never restart it.
+	child.resolved = true
+	if off {
+		// The tree decided "off" at its root (no real provider): skip
+		// even the no-op span start so that off adds no per-Fork work.
+		child.otelOff = true
+	} else {
+		if pctx == nil {
+			pctx = t.Context
+		}
+		child.tracer = tracer
+		child.otelCtx, child.span = startSpan(tracer, pctx, name, t.attemptID)
+		child.otelOff = child.span == nil
+	}
+	return child
 }
 
 // Commit finish the span record
@@ -98,12 +143,14 @@ func (t *traceContext) Commit(msg string) {
 	if t.logLevel == 0 {
 		klog.InfoSDepth(1, msg, t.getTagsWith("duration", duration.String())...)
 	}
+	t.endSpan()
 }
 
 func (t *traceContext) getTagsWith(keysAndValues ...interface{}) []interface{} {
-	tags := t.tags
-	tags = append(tags, keysAndValues...)
-	return append(tags, spanTagID, t.id)
+	out := make([]interface{}, 0, len(t.tags)+len(keysAndValues)+2)
+	out = append(out, t.tags...)
+	out = append(out, keysAndValues...)
+	return append(out, spanTagID, t.id)
 }
 
 // Info logs a non-error message with the given key/value pairs as context.
@@ -158,12 +205,25 @@ func (t *traceContext) AddTag(keysAndValues ...interface{}) Context {
 
 // NewTraceContext new a TraceContext
 func NewTraceContext(ctx stdctx.Context, id string) Context {
+	return NewTraceContextWithAttempt(ctx, id, "")
+}
+
+// NewTraceContextWithAttempt is NewTraceContext with a caller-provided
+// delivery-attempt id (KEP R4: the id is stored durably in the workflow
+// context and must survive controller restarts, so the owner of that
+// storage injects it here). An empty attemptID generates a fresh one.
+func NewTraceContextWithAttempt(ctx stdctx.Context, id, attemptID string) Context {
 	if id == "" {
 		id = "i-" + rand.RandomString(8)
+	}
+	if attemptID == "" {
+		attemptID = "i-" + rand.RandomString(8)
 	}
 	return &traceContext{
 		Context:        ctx,
 		id:             id,
+		name:           id,
+		attemptID:      attemptID,
 		beginTimestamp: time.Now(),
 	}
 }
