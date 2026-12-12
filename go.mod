@@ -11,7 +11,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/jellydator/ttlcache/v3 v3.0.1
-	github.com/klauspost/compress v1.19.0
+	github.com/klauspost/compress v1.20.2
 	github.com/mitchellh/hashstructure/v2 v2.0.2
 	github.com/oam-dev/cluster-gateway v1.9.2-0.20261007161929-f1e00d9a9b07
 	github.com/onsi/ginkgo/v2 v2.32.1
