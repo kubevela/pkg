@@ -44,14 +44,20 @@ func (e ProviderFnNotFoundErr) Error() string {
 
 // FunctionCallError error for executing provider function
 type FunctionCallError struct {
-	Path  string
+	Path string
+	// Value is the call as it was made, for a caller that wants it. It is not
+	// part of Error, whose message is shown in resource status.
 	Value string
 	Err   error
 }
 
-// Error .
+// Error names the call and what the provider reported.
 func (e FunctionCallError) Error() string {
-	return fmt.Sprintf("function call error for %s: %s (value: %s)", e.Path, e.Err.Error(), e.Value)
+	s := "function call error"
+	if e.Path != "" {
+		s += " for " + e.Path
+	}
+	return s + ": " + e.Err.Error()
 }
 
 // NewFunctionCallError create a new error for executing resolved function call
@@ -59,7 +65,10 @@ func NewFunctionCallError(v cue.Value, err error) FunctionCallError {
 	path := v.Path().String()
 	s, e := util.ToString(v)
 	if e != nil {
-		s = e.Error()
+		// The value could not be rendered. Leave it out instead of
+		// substituting the formatting error, which reads as though the
+		// failure came from the value itself.
+		s = ""
 	}
 	return FunctionCallError{Path: path, Value: s, Err: err}
 }

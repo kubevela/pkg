@@ -28,6 +28,8 @@ import (
 	"strings"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/ast"
+	cuejson "cuelang.org/go/encoding/json"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kubevela/pkg/apis/cue/v1alpha1"
@@ -112,9 +114,14 @@ func (in *ExternalProviderFn) Call(ctx context.Context, value cue.Value) (cue.Va
 	default:
 		return value, fmt.Errorf("protocol %s not supported yet", in.Protocol)
 	}
-	ret := &map[string]any{}
-	if err = json.Unmarshal(bs, ret); err != nil {
+	// read by CUE, not encoding/json, so a number keeps its kind and digits:
+	// 200 is an int, not the float64 that prints as 2E+2
+	ret, err := cuejson.Extract("reply of "+in.Fn, bs)
+	if err != nil {
 		return value, err
+	}
+	if _, ok := ret.(*ast.StructLit); !ok {
+		return value, fmt.Errorf("external provider %s returned %s, want a JSON object", in.Fn, bytes.TrimSpace(bs))
 	}
 	return value.FillPath(cue.ParsePath(providers.ReturnsKey), ret), nil
 }
