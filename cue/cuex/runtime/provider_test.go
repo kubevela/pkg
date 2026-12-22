@@ -248,3 +248,76 @@ func TestExternalProviderFnKeepsNumbersAsWritten(t *testing.T) {
 		check(t, call.FillPath(cue.ParsePath(""), ret))
 	})
 }
+
+func TestExternalProviderFnNonObjectReply(t *testing.T) {
+	largeArray := "[" + strings.Repeat("1,", 10000) + "1]"
+	cases := []struct {
+		name     string
+		body     string
+		wantKind string
+		notInErr string
+	}{
+		{
+			name:     "oversized array",
+			body:     largeArray,
+			wantKind: "a JSON array",
+			notInErr: "1,1,1",
+		},
+		{
+			name:     "string",
+			body:     `"super-secret-token"`,
+			wantKind: "a JSON string",
+			notInErr: "super-secret-token",
+		},
+		{
+			name:     "positive number",
+			body:     `42`,
+			wantKind: "a JSON number",
+			notInErr: "42",
+		},
+		{
+			name:     "negative number",
+			body:     `-3.14`,
+			wantKind: "a JSON number",
+			notInErr: "-3.14",
+		},
+		{
+			name:     "boolean true",
+			body:     `true`,
+			wantKind: "a JSON boolean",
+			notInErr: "true",
+		},
+		{
+			name:     "boolean false",
+			body:     `false`,
+			wantKind: "a JSON boolean",
+			notInErr: "false",
+		},
+		{
+			name:     "null",
+			body:     `null`,
+			wantKind: "JSON null",
+			notInErr: "returned null",
+		},
+	}
+
+	ctx := cuecontext.New()
+	call := ctx.CompileString(`{$params: {}, $returns?: {...}}`)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			fn := runtime.ExternalProviderFn{
+				Provider: v1alpha1.Provider{Protocol: v1alpha1.ProtocolHTTP, Endpoint: server.URL},
+				Fn:       "ask",
+			}
+			_, err := fn.Call(context.Background(), call)
+			require.Error(t, err)
+			require.Equal(t, fmt.Sprintf("external provider ask returned %s, want a JSON object", tc.wantKind), err.Error())
+			require.NotContains(t, err.Error(), tc.notInErr)
+		})
+	}
+}

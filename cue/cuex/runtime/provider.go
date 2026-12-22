@@ -31,6 +31,7 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/ast"
+	"cuelang.org/go/cue/token"
 	cuejson "cuelang.org/go/encoding/json"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -338,7 +339,7 @@ func (in *ExternalProviderFn) invoke(ctx context.Context, decoded any) (any, err
 		return nil, err
 	}
 	if _, ok := ret.(*ast.StructLit); !ok {
-		return nil, fmt.Errorf("external provider %s returned %s, want a JSON object", in.Fn, bytes.TrimSpace(bs))
+		return nil, fmt.Errorf("external provider %s returned %s, want a JSON object", in.Fn, jsonReplyKind(ret))
 	}
 	return map[string]any{providers.ReturnsKey: ret}, nil
 }
@@ -356,4 +357,35 @@ type NativeProviderFn func(context.Context, cue.Value) (cue.Value, error)
 // Call .
 func (fn NativeProviderFn) Call(ctx context.Context, value cue.Value) (cue.Value, error) {
 	return fn(ctx, value)
+}
+
+// jsonReplyKind describes a non-object JSON AST node by its type so error
+// messages never echo arbitrarily large or sensitive provider replies into
+// resource status.
+func jsonReplyKind(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.ListLit:
+		return "a JSON array"
+	case *ast.BasicLit:
+		switch e.Kind {
+		case token.STRING:
+			return "a JSON string"
+		case token.INT, token.FLOAT:
+			return "a JSON number"
+		case token.TRUE, token.FALSE:
+			return "a JSON boolean"
+		case token.NULL:
+			return "JSON null"
+		}
+	case *ast.UnaryExpr:
+		return "a JSON number"
+	case *ast.Ident:
+		switch e.Name {
+		case "true", "false":
+			return "a JSON boolean"
+		case "null":
+			return "JSON null"
+		}
+	}
+	return "a non-object JSON value"
 }
