@@ -379,13 +379,6 @@ func jsonReplyKind(expr ast.Expr) string {
 		}
 	case *ast.UnaryExpr:
 		return "a JSON number"
-	case *ast.Ident:
-		switch e.Name {
-		case "true", "false":
-			return "a JSON boolean"
-		case "null":
-			return "JSON null"
-		}
 	}
 	return "a non-object JSON value"
 }
