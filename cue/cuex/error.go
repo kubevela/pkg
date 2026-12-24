@@ -45,8 +45,9 @@ func (e ProviderFnNotFoundErr) Error() string {
 // FunctionCallError error for executing provider function
 type FunctionCallError struct {
 	Path string
-	// Value is the call as it was made, for a caller that wants it. It is not
-	// part of Error, whose message is shown in resource status.
+	// Value is the rendered call, for a caller that wants it. It is empty when
+	// the value cannot be rendered. It is not part of Error, whose message is
+	// shown in resource status.
 	Value string
 	Err   error
 }
