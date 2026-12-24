@@ -2,34 +2,40 @@ package runtime
 
 import (
 	"context"
-	"cuelang.org/go/cue"
-	"cuelang.org/go/cue/cuecontext"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
 	tracesdk "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
-	"k8s.io/klog"
-	"net/http"
-	"strings"
+	klog "k8s.io/klog/v2"
 )
 
 var newBaggageMember = baggage.NewMember // function injection for tests
 var newBaggage = baggage.New             // function injection for tests
 
-func init() {
-	// set the default OTel implementation if the controller did not already handle the setup
-	// fallback functionality - preferred to update the controller to handle this
-	oTelTracerProviderSet := otel.GetTracerProvider().Tracer("check") != otel.Tracer("check")
-	if !oTelTracerProviderSet {
-		tp := tracesdk.NewTracerProvider()
-		otel.SetTracerProvider(tp)
-	}
-}
+// fallbackProvider is lazily constructed the first time a span is actually
+// started with no global provider configured, preserving this library's
+// standalone behavior (valid span ids without explicit setup). It is
+// deliberately package-local: installing it globally would make every
+// otel.GetTracerProvider consumer in the process — notably the
+// monitor/context bridge — start recording real spans in deployments where
+// telemetry is off (KEP R1: off constructs nothing). Importing this package
+// constructs nothing either (the previous init() installed a provider
+// eagerly and detected existing ones with a fragile Tracer comparison).
+var (
+	fallbackProviderOnce sync.Once
+	fallbackProvider     trace.TracerProvider
+)
 
 type ctxKey string
 
@@ -47,11 +53,21 @@ const (
 	encodedCtx          = "Encoded-Context"
 )
 
+// tracerScope is this package's instrumentation scope; the span name stays
+// the caller's name (previously the name doubled as the scope, minting one
+// tracer per unique name).
+const tracerScope = "github.com/kubevela/pkg/cue/cuex/runtime"
+
 // StartSpan creates a new OpenTelemetry span and returns the updated context and span.
 func StartSpan(ctx context.Context, name string) (context.Context, trace.Span) {
-	tracer := otel.Tracer(name)
-	ctx, span := tracer.Start(ctx, name)
-	return ctx, span
+	newCtx, span := otel.Tracer(tracerScope).Start(ctx, name)
+	if !span.SpanContext().IsValid() {
+		fallbackProviderOnce.Do(func() {
+			fallbackProvider = tracesdk.NewTracerProvider()
+		})
+		newCtx, span = fallbackProvider.Tracer(tracerScope).Start(ctx, name)
+	}
+	return newCtx, span
 }
 
 // StartSpanWithBaggage creates a new OpenTelemetry span and attaches encoded JSON context as baggage.

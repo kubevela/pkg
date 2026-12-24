@@ -1,0 +1,10 @@
+# Reviewed baseline for the R9 metric-label check (kep-opentelemetry.md).
+# One "metric_name{label}" pair per line. The check fails on any
+# object-name-family label NOT listed here. kubevela's gated app_name series
+# (pkg/monitor/metrics/application.go in that repo) enter this file when
+# that repo wires the harness.
+#
+# Grandfathered by review (phase 6), not by observation: this pair is
+# DECLARED in controller/client/monitor_client.go but Gather only reports
+# observed series, so the scan cannot see it until a request is recorded.
+kubevela_controller_client_request_time_seconds{cluster}
